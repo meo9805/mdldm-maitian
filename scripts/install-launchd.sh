@@ -10,7 +10,8 @@ NODE=$(command -v node)
 PREFIX=${MAITIAN_LABEL:-com.maitian}
 AGENTS=~/Library/LaunchAgents
 UID_=$(id -u)
-mkdir -p "$ROOT/data" "$AGENTS"
+LOGS=${MAITIAN_LOGS:-$HOME/Library/Logs/maitian}   # launchd 读不到外接卷上的日志路径和工作目录，日志放用户目录
+mkdir -p "$ROOT/data" "$AGENTS" "$LOGS"
 
 plist() {   # $1 label  $2 脚本  $3 参数  $4 日志
   cat > "$AGENTS/$1.plist" <<EOF
@@ -19,15 +20,14 @@ plist() {   # $1 label  $2 脚本  $3 参数  $4 日志
 <plist version="1.0"><dict>
   <key>Label</key><string>$1</string>
   <key>ProgramArguments</key><array><string>$NODE</string><string>$ROOT/$2</string>${3:+<string>$3</string>}</array>
-  <key>WorkingDirectory</key><string>$ROOT</string>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>$(dirname "$NODE"):/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>60</integer>
-  <key>StandardOutPath</key><string>$ROOT/data/$4</string><key>StandardErrorPath</key><string>$ROOT/data/$4</string>
+  <key>StandardOutPath</key><string>$LOGS/$4</string><key>StandardErrorPath</key><string>$LOGS/$4</string>
 </dict></plist>
 EOF
   launchctl bootout "gui/$UID_/$1" 2>/dev/null || true
   launchctl bootstrap "gui/$UID_" "$AGENTS/$1.plist"
-  echo "已安装 $1（日志 data/$4）"
+  echo "已安装 $1（日志 $LOGS/$4）"
 }
 
 if [[ "$1" == "--uninstall" ]]; then
