@@ -1,6 +1,6 @@
 // 粉丝采集：只读自己账号的粉丝数，每天一次。平台后台自带趋势的（B站 90 天、小红书 30 天、视频号 7 天、知识站 30 天）顺手补历史。
 import { evaluate, withTab, sleep } from './driver.mjs';
-import { num } from './metrics.mjs';
+import { num, TH_FOLLOWERS } from './metrics.mjs';
 import { db } from './db.mjs';
 import { config } from './feishu.mjs';
 import { SITE } from './site.mjs';
@@ -53,8 +53,19 @@ export const followerCollectors = {
     }, { wait: 6000 });
     const total = num(n); return total != null && { total, history: [] };
   },
+  async threads() {   // 读自己主页上的「×× 位粉丝」（繁体界面是「×× 位粉絲」）：左侧栏「个人主页」→ /@用户名
+    const n = await withTab('https://www.threads.com/', async (t) => {
+      let u = null;
+      for (let i = 0; i < 8 && !u; i++) { await sleep(2000); u = await evaluate(t, `(()=>{const a=[...document.querySelectorAll('a[href^="/@"]')].find(a=>/个人主页|Profile/.test((a.getAttribute('aria-label')||'')+a.innerText)||a.getBoundingClientRect().x<120);return a?a.getAttribute('href').split('/').slice(0,2).join('/'):null})()`).catch(() => null); }
+      if (!u) return null;
+      await evaluate(t, `(location.href=${JSON.stringify(u)},1)`);
+      for (let i = 0; i < 8; i++) { await sleep(2500); const v = await evaluate(t, `(document.body.innerText.match(${TH_FOLLOWERS})||[])[1]||''`).catch(() => ''); if (v) return v; }
+      return null;
+    }, { wait: 6000 });
+    const total = num(n); return total != null && { total, history: [] };
+  },
   async zsz() {   // 知识站的「粉丝」= 注册用户
-    if (!SITE) return null;
+    if (!SITE || SITE.salesOnly) return null;
     const r = await withTab(SITE.admin, (t) => evaluate(t, `${get(SITE.dashboardApi)}.then(x=>({total:x.funnel.totalRegistered,trend:x.registrationTrend||[]}))`));
     return r && r.total != null && { total: r.total, todayNet: (r.trend[r.trend.length - 1] || {}).count || 0, history: r.trend.slice(0, -1).map(x => ({ day: x.date, net: x.count, gain: x.count, loss: 0 })) };
   },
@@ -76,9 +87,9 @@ export function saveFollowers(platform, r) {
   return n;
 }
 export async function collectFollowers(only, skip = []) {
-  const out = {};
+  const out = {}, off = new Set([...(config.disabled || []), ...skip]);
   for (const [p, fn] of Object.entries(followerCollectors)) {
-    if ((only && !only.includes(p)) || skip.includes(p)) continue;
+    if ((p === 'zsz' && SITE?.salesOnly) || (only && !only.includes(p)) || off.has(p)) continue;
     try { const r = await fn(); if (!r) { out[p] = '没读到'; continue; } const n = saveFollowers(p, r); out[p] = { total: r.total, backfilled: n }; }
     catch (e) { out[p] = '出错：' + e.message.slice(0, 80); }
   }

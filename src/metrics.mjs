@@ -3,14 +3,29 @@ import { evaluate, withTab, sleep } from './driver.mjs';
 import { SITE } from './site.mjs';
 
 const J = JSON.stringify;
-// "1.2万" "6,017" "5.3K" → 数字
+// "1.2万" "578.3 萬" "6,017" "5.3K" → 数字
 export function num(s) {
   if (s == null) return null; s = String(s).replace(/,/g, '').trim();
-  const m = s.match(/^([\d.]+)\s*(万|亿|K|M|w)?/i); if (!m) return null;
-  const k = { '万': 1e4, 'w': 1e4, '亿': 1e8, 'k': 1e3, 'm': 1e6 }[(m[2] || '').toLowerCase()] || 1;
+  const m = s.match(/^([\d.]+)\s*(万|萬|亿|K|M|w)?/i); if (!m) return null;
+  const k = { '万': 1e4, '萬': 1e4, 'w': 1e4, '亿': 1e8, 'k': 1e3, 'm': 1e6 }[(m[2] || '').toLowerCase()] || 1;
   return Math.round(parseFloat(m[1]) * k);
 }
 const idOf = (url, re) => ((url || '').match(re) || [])[1] || '';
+
+// Threads 网页的文案跟界面语言走。繁体界面的赞是「讚」（台湾）或「讚好」（香港），转发是「轉發」。
+// 繁体界面的评论按钮和「取消赞」要登录后才看得到，还没有验证，先不加。
+export const TH_ACTIONS = {
+  likes: ['赞', '取消赞', '讚', '讚好', 'Like', 'Unlike'],
+  comments: ['回复', 'Reply'],
+  reposts: ['转发', '轉發', 'Repost'],
+  shares: ['分享', 'Share'],
+};
+// 主页上的粉丝数：「578.3 万位粉丝」「578.3 萬位粉絲」「5.7M followers」
+export const TH_FOLLOWERS = /([\d,.]+\s*[万萬KM]?)\s*(?:位粉丝|粉丝|位粉絲|followers)/i;
+// 在串文页里跑：按标签找到四个按钮，读旁边的数字（数字为 0 时不显示）
+export const thActionsJs = `(()=>{const L=${J(TH_ACTIONS)};const o={};let hit=0;
+      for(const [k,ls] of Object.entries(L)){const s=[...document.querySelectorAll('svg')].find(s=>ls.includes(s.getAttribute('aria-label')||(s.querySelector('title')||{}).textContent||''));const b=s&&s.closest('[role=button],button');if(!b){o[k]=null;continue}hit++;o[k]=b.innerText.trim()||'0'}
+      return hit?o:null})()`;
 
 export const collectors = {
   async bilibili({ url, p }) {
@@ -30,7 +45,10 @@ export const collectors = {
     return st && { views: st.play_count, likes: st.digg_count, comments: st.comment_count, favorites: st.collect_count, shares: st.share_count };
   },
   async channels({ p }) {
-    const first = p.body.split('\n')[0].trim().slice(0, 30);
+    // publish.json 里视频号写的是 desc（不是 body），取不到 body 时按 desc / 短标题退回，否则会抛 TypeError 一直读不到数
+    const src = String((p && (p.body || p.desc || p.shortTitle || p.title)) || '');
+    const first = src.split('\n')[0].trim().slice(0, 30);
+    if (!first) return null;   // 三个字段都空时别用空串去匹配，否则 startsWith('') 会撞上第一条作品（别人家的数）
     const n = await withTab('https://channels.weixin.qq.com/platform/post/list', (t) => evaluate(t, `(()=>{const R=document.querySelector('wujie-app')&&document.querySelector('wujie-app').shadowRoot;if(!R)return null;const c=[...R.querySelectorAll('.post-feed-item')].find(c=>c.innerText.trim().startsWith(${J(first)}));if(!c)return null;const o={};for(const d of c.querySelectorAll('.data-item')){const k=/eyes/.test(d.innerHTML)?'views':/outlined-like/.test(d.innerHTML)?'likes':/comment/.test(d.innerHTML)?'comments':/icon-share/.test(d.innerHTML)?'shares':/thumb/.test(d.innerHTML)?'recommend':'';if(k)o[k]=d.innerText.trim()}return o})()`), { wait: 14000 });
     return n && { views: num(n.views), likes: num(n.likes), comments: num(n.comments), shares: num(n.shares), extra: { 推荐: num(n.recommend) } };
   },
@@ -68,9 +86,15 @@ export const collectors = {
       return it?{views:it.play_count??it.ig_play_count,likes:it.like_count,comments:it.comment_count,shares:it.reshare_count}:null})()`), { wait: 6000 });
     return m && { views: m.views ?? null, likes: m.likes ?? null, comments: m.comments ?? null, shares: m.shares ?? null };
   },
+  async threads({ url }) {   // 串文页底部的赞、回复、转发、分享（数字为 0 时不显示）；网页上看不到播放数，留空
+    if (!/\/post\//.test(url || '')) return null;
+    const m = await withTab(url, (t) => evaluate(t, thActionsJs), { wait: 8000 });
+    if (!m) return null;
+    return { views: null, likes: num(m.likes), comments: num(m.comments), shares: num(m.reposts), extra: { 分享: num(m.shares) } };
+  },
   async zsz({ url, p }) {
     const id = idOf(url, /courseId=(\w+)/);
-    if (!SITE) return null;
+    if (!SITE || SITE.salesOnly) return null;
     const c = await withTab(SITE.admin, (t) => evaluate(t, `fetch(${J(SITE.coursesApi)},{credentials:'include'}).then(r=>r.json()).then(x=>{const c=(x.courses||[]).find(c=>c._id===${J(id)}||c.title===${J(p.title)});return c?{views:c.viewCount||0}:null})`));
     return c && { views: c.views };
   },
