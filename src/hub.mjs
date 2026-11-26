@@ -38,6 +38,7 @@ const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : nu
 const ZSZ_LEAD = 30;   // 知识站建课提前量（分钟）：上传 + 转码约 10 分钟
 const strip = (s) => String(s || '').replace(/ *\d+%/, '');
 const mapState = (s) => s === '待你发布' || s === '已填写' ? 'filled' : s === '异常' || s === '上传超时' ? 'failed' : s === '未登录' ? 'not_logged_in' : s === '已停止' ? 'stopped' : s === '跳过' ? 'skipped' : 'running';
+const ADOPTED = '登记的往期';   // hub adopt 建的待找链接任务；守护进程会定期回头再找
 const loadProject = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'publish.json'), 'utf8'));
 // 平台回传的发布时间：数字是毫秒/秒时间戳，字符串是「2026-11-19 09:00」或「2026年11月19日 09:00」
 function bjTime(v) {
@@ -461,6 +462,13 @@ async function daemon() {
           if (!left.length && !getMeta(`done:${ep.id}`)) { setMeta(`done:${ep.id}`, 1); await notify(`🎉 ${ep.name}\n全部平台已发布\n${table(ep.id)}`); }
         }
       }
+      // 登记的往期：登记时没找到链接的平台（多半是当时没登录），30 天内每 6 小时再找一次，登录后就能自己补上
+      for (const ep of episodes()) {
+        if (Date.now() - Date.parse(ep.created_at) > 30 * 86400e3) continue;
+        const left = getTasks(ep.id).filter(t => canPublish(t.platform) && t.state === 'pending' && t.detail === ADOPTED);
+        if (!left.length || !every(`adoptsync:${ep.id}`, 6 * 60 * MIN)) continue;
+        await sync(ep, left.map(t => t.platform), true).catch((e) => console.error('往期补链接出错：' + e.message));
+      }
       // 新发的一期头三天加密采样（每 6 小时一次），之后回到每天一次
       for (const ep of episodes()) {
         const pub = Date.parse(ep.schedule || ep.created_at); if (!(Date.now() > pub + 30 * MIN && Date.now() < pub + 72 * 3600e3)) continue;
@@ -535,7 +543,7 @@ try {
   }
   else if (cmd === 'adopt') {   // 把已经发过的一期登记进来（不上传），按标题去各平台取链接
     const dir = path.resolve(args[1] || ''), pj = loadProject(dir), ep = { id: pj.id, episode: pj.episode, name: pj.name, dir, schedule: pj.schedule || null };
-    upsertEpisode(ep); saveSnapshot(ep.id, pj); for (const id of Object.keys(pj.platforms).filter(canPublish)) if (!getTask(ep.id, id)) setTask(ep.id, id, DISABLED.has(id) ? 'skipped' : 'pending', DISABLED.has(id) ? '已在系统里停用' : '登记的往期');
+    upsertEpisode(ep); saveSnapshot(ep.id, pj); for (const id of Object.keys(pj.platforms).filter(canPublish)) if (!getTask(ep.id, id)) setTask(ep.id, id, DISABLED.has(id) ? 'skipped' : 'pending', DISABLED.has(id) ? '已在系统里停用' : ADOPTED);
     await sync(getEpisode(ep.id)); console.log(table(ep.id));
   }
   else if (cmd === 'login') {
