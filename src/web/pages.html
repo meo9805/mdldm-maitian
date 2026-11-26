@@ -184,7 +184,7 @@ function vCalendar() {
   const days = Array.from({ length: 28 }, (_, i) => new Date(mon0.getTime() + i * DAY)), key = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   // 还在等你点发布的平台（比如公众号单独发的那一家）不跟着整期走，单独落在今天，所以期卡片只统计其余平台
   const PEND = ['awaiting_user', 'filled'];
-  const st = (e) => { const live = e.tasks.filter(t => !PEND.includes(t.state)), s = live.map(t => t.state), todoN = e.tasks.length - live.length; if (!live.length) return ['todo', '等你点发布']; return s.some(x => ['failed', 'not_logged_in'].includes(x)) ? ['bad', '异常'] : s.every(x => x === 'published' || x === 'skipped') ? (todoN ? ['ok', `已发 ${s.filter(x => x === 'published').length}/${e.tasks.length} 家`] : ['ok', '已发布']) : s.some(x => x === 'published') ? ['ok', '已发 · 部分待发'] : s.some(x => x === 'planned') ? ['plan', '计划中'] : ['sch', '已定时']; };
+  const st = (e) => { const live = e.tasks.filter(t => !PEND.includes(t.state)), s = live.map(t => t.state), todoN = e.tasks.length - live.length; if (!live.length) return ['todo', '等你点发布']; return s.some(x => ['failed', 'not_logged_in'].includes(x)) ? ['bad', '异常'] : s.every(x => x === 'published' || x === 'skipped') ? (todoN ? ['ok', `已发 ${s.filter(x => x === 'published').length}/${e.tasks.length} 家`] : ['ok', '已发布']) : s.some(x => x === 'published') ? ['ok', '已发 · 部分待发'] : s.some(x => x === 'planned') ? ['plan', '计划中'] : live.every(t => t.state !== 'scheduled' || t.stateCn !== '已定时') ? ['sch', '审核中'] : ['sch', '已定时']; };
   const today = key(now);
   const by = {}; for (const e of O.episodes) { const d = new Date(e.publishAt || e.schedule || e.createdAt); (by[key(d)] ||= []).push(e); }
   // 平台级落格：等发布的放今天；已发布但不在期锚点那天的平台（比如公众号隔天单独发），按它自己的发布时间单独落一天
@@ -207,7 +207,7 @@ function vCalendar() {
         const spanT = pts.length > 1 && hm(pts[0].ms) !== hm(pts[pts.length - 1].ms) ? hm(pts[0].ms) + '–' + hm(pts[pts.length - 1].ms) : pad(at.getHours()) + ':' + pad(at.getMinutes());
         const tip = pts.map(x => x.p + ' ' + hm(x.ms)).join(' / ');
         return `<a class="cal-e ${c}" href="#/ep/${encodeURIComponent(e.id)}" title="${esc(e.name)}${tip ? ' · ' + esc(tip) : ''}">${img}<div><b>${esc(e.nick)}</b><span><i></i>${spanT} · ${t}${e.views > 1 ? ' · ' + fmt(e.views) : ''}</span></div></a>`; }).join('')}</div>`; }).join('')}</div></div>
-  <div class="cal-lg"><span><i class="ok"></i>已发布</span><span><i class="sch"></i>已定时</span><span><i class="todo"></i>等你点发布</span><span><i class="plan"></i>计划中</span><span><i class="bad"></i>异常</span></div>`;
+  <div class="cal-lg"><span><i class="ok"></i>已发布</span><span><i class="sch"></i>已定时 · 审核中</span><span><i class="todo"></i>等你点发布</span><span><i class="plan"></i>计划中</span><span><i class="bad"></i>异常</span></div>`;
 }
 function vArchive() {
   if (!O.episodes.length) return `<div class="h1">档案</div><p class="lead">还没有登记的期数。</p>`;

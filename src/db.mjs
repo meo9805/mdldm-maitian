@@ -39,6 +39,9 @@ export const NAMES = { bilibili: 'B站', xhs: '小红书', douyin: '抖音', cha
 // 已经到位、不允许再跑的状态（防重）
 export const LOCKED = ['filled', 'awaiting_user', 'scheduled', 'published'];
 export const STATE_CN = { planned: '计划中', pending: '等待', running: '进行中', filled: '已填好', awaiting_user: '待你点发布', scheduled: '已定时', published: '已发布', failed: '异常', not_logged_in: '未登录', stopped: '已停止', skipped: '跳过' };
+// 平台还在审核或转码时，sync 也记成 scheduled（不能再跑），但不是定时发布：显示成「审核中 / 处理中」，免得以为被设了定时
+export const stateLabel = (t) => t.state === 'scheduled' && /审核/.test(t.detail || '') ? '审核中'
+  : t.state === 'scheduled' && /转码|处理/.test(t.detail || '') ? '处理中' : STATE_CN[t.state] || t.state;
 
 export function upsertEpisode(e) {
   db.prepare(`INSERT INTO episodes (id, episode, name, dir, schedule, created_at) VALUES (?,?,?,?,?,?)

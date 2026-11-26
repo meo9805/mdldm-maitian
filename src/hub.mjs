@@ -12,7 +12,7 @@
 //   hub metrics-login <bilibili[@账号]>         打开指定 B站账号的流量浏览器
 //   hub daemon                                  常驻：到点自动取链接、提醒还没点发布的平台
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto'; import { execFileSync, spawn } from 'node:child_process';
-import { db, NAMES, LOCKED, STATE_CN, upsertEpisode, getTask, getTasks, setTask, log, episodes, getEpisode, recentLogs, getMeta, setMeta, saveMetric, prevMetric, saveSnapshot } from './db.mjs';
+import { db, NAMES, LOCKED, STATE_CN, stateLabel, upsertEpisode, getTask, getTasks, setTask, log, episodes, getEpisode, recentLogs, getMeta, setMeta, saveMetric, prevMetric, saveSnapshot } from './db.mjs';
 import { collectors } from './metrics.mjs';
 import { boardSync, syncSalesIfDue } from './board.mjs';
 const board = (o) => boardSync(o).then((r) => { if (r) console.log('看板已同步：' + JSON.stringify(r)); return r; }).catch((e) => { console.error('看板同步出错：' + e.message); });
@@ -72,7 +72,7 @@ const LOGIN_PAGES = { wechat: 'https://mp.weixin.qq.com/', bilibili: 'https://me
 const BATCHES = () => { const b = config.batches || []; const rest = ALL_IDS.filter(id => !b.flat().includes(id)); return rest.length ? [...b, rest] : b; };
 
 function table(eid) {
-  return getTasks(eid).map(t => `${NAMES[t.platform] || t.platform}：${STATE_CN[t.state] || t.state}${t.detail ? `（${t.detail.slice(0, 80)}）` : ''}${t.url ? ` ${t.url}` : ''}`).join('\n');
+  return getTasks(eid).map(t => `${NAMES[t.platform] || t.platform}：${stateLabel(t)}${t.detail ? `（${t.detail.slice(0, 80)}）` : ''}${t.url ? ` ${t.url}` : ''}`).join('\n');
 }
 
 async function runBatch(ep, pj, batch) {
@@ -133,7 +133,7 @@ async function submitOne() {
   const pj = loadProject(ep.dir), p = pj.platforms[id];
   if (!p || p.skip) throw refuse(`publish.json 里没有 ${id}，或已设 skip`);
   const t = getTask(ep.id, id);
-  if (t && ['scheduled', 'published'].includes(t.state)) throw refuse(`${NAMES[id]} 已经是「${STATE_CN[t.state]}」，不再提交`);
+  if (t && ['scheduled', 'published'].includes(t.state)) throw refuse(`${NAMES[id]} 已经是「${stateLabel(t)}」，不再提交`);
   await drv.ensure();
   if (id === 'instagram' && await igExisting(p.caption, pj.schedule).catch(() => null)) throw refuse('Instagram 上已经有这一期（定时内容或主页），不再提交');
   if (id === 'x' && await xExisting(p.text).catch(() => null)) throw refuse('X 上已经有这条，不再提交');
@@ -145,8 +145,8 @@ async function submitOne() {
   log(ep.id, id, 'manual-submit', `tab ${cands[0]}`);
   await after(ep, pj, id, { state: 'filled', tabId: cands[0] });
   const now = getTask(ep.id, id);
-  console.log(`${NAMES[id]}：${STATE_CN[now.state] || now.state}${now.detail ? `（${now.detail}）` : ''}`);
-  if (['scheduled', 'published'].includes(now.state)) await notify(`✅ ${ep.name}\n${NAMES[id]}（hub submit）：${STATE_CN[now.state]}${now.detail ? `，${now.detail}` : ''}`);
+  console.log(`${NAMES[id]}：${stateLabel(now)}${now.detail ? `（${now.detail}）` : ''}`);
+  if (['scheduled', 'published'].includes(now.state)) await notify(`✅ ${ep.name}\n${NAMES[id]}（hub submit）：${stateLabel(now)}${now.detail ? `，${now.detail}` : ''}`);
   await board({ site: false }).catch(() => {});
 }
 
@@ -224,7 +224,7 @@ async function run() {
     catch (e) { for (const id of batch) setTask(ep.id, id, 'failed', e.message); await notify(`❌ ${ep.name}\n${batch.map(i => NAMES[i]).join('、')} 这一批没跑起来：${e.message}${helpTip()}`); continue; }
     for (const id of batch) if (res[id]) pending.push(after(ep, pj, id, res[id]).then(async () => {
       const t = getTask(ep.id, id);
-      if (['awaiting_user', 'scheduled', 'published'].includes(t.state)) await notify(`${t.state === 'awaiting_user' ? '👉' : '✅'} ${ep.name}\n${NAMES[id]}：${STATE_CN[t.state]}${t.detail ? `，${t.detail}` : ''}${t.url ? `\n${t.url}` : ''}`);
+      if (['awaiting_user', 'scheduled', 'published'].includes(t.state)) await notify(`${t.state === 'awaiting_user' ? '👉' : '✅'} ${ep.name}\n${NAMES[id]}：${stateLabel(t)}${t.detail ? `，${t.detail}` : ''}${t.url ? `\n${t.url}` : ''}`);
     }));
   }
   await Promise.all(pending);
