@@ -1,6 +1,7 @@
 import { withTab, evaluate, click, sleep } from './driver.mjs';
 
 const NEXT = '[aria-label="下一页"],[title="下一页"],[aria-label="Next Page"],[title="Next Page"],[class*="page-next"]';
+const SCROLL_BOX = '[class*="list-scroll"]';
 const readPage = `(() => {
   const cards = [...document.querySelectorAll('[class*=video-card-info]')], text = document.body.innerText || '';
   if (!cards.length) {
@@ -33,11 +34,14 @@ const readPage = `(() => {
   const total = (text.match(/共\\s*(\\d+)\\s*(?:条|个)/) || [])[1];
   const uniqueIds = [...new Set(ids)];
   if (!next && !(total!=null && Number(total)<=uniqueIds.length)) {
+    // 作品管理页改成了滚动加载（每次 12 条，到底显示「没有更多作品」）：只有看到这句才算采完
+    if (document.querySelector(${JSON.stringify(SCROLL_BOX)})) return {videos,signature:uniqueIds.join(','),finished:/没有更多作品/.test(text),scroll:true};
     const controls = [...document.querySelectorAll('[class*="pagination"],[class*="page-item"]')].map(e => String(e.className)).join(',').slice(0,120);
     return {error:'抖音分页控件未识别（作品卡片 '+cards.length+' 张；控件 '+(controls || '无')+'）'};
   }
   return {videos,signature:uniqueIds.join(','),finished:disabled || !next};
 })()`;
+const scrollDown = `(() => { const box = document.querySelector(${JSON.stringify(SCROLL_BOX)}); if (!box) return false; box.scrollTop = box.scrollHeight; return true; })()`;
 
 export async function collectDouyinVideos() {
   return withTab('https://creator.douyin.com/creator-micro/content/manage', async tab => {
@@ -49,16 +53,19 @@ export async function collectDouyinVideos() {
       for (let attempt = 0; attempt < 30; attempt++) {
         data = await evaluate(tab, readPage);
         if (data?.error) throw new Error(data.error);
-        if (data && data.signature !== previous) break;
+        if (data && (data.signature !== previous || data.scroll && data.finished)) break;
         await sleep(1000);
       }
-      if (!data || data.signature === previous) throw new Error(previous ? '抖音翻页后作品列表未变化' : '抖音作品列表未就绪');
-      if (seen.has(data.signature)) throw new Error('抖音分页重复，未保存不完整采集');
+      // 滚动加载时，最后一次滚动可能只多出「没有更多作品」而没有新卡片
+      const endOnly = data?.scroll && data.finished && data.signature === previous;
+      if (!data || (data.signature === previous && !endOnly)) throw new Error(previous ? '抖音翻页后作品列表未变化' : '抖音作品列表未就绪');
+      if (!endOnly && seen.has(data.signature)) throw new Error('抖音分页重复，未保存不完整采集');
       seen.add(data.signature);
       for (const video of data.videos) videos.set(video.id, video);
       if (data.finished) return [...videos.values()];
       previous = data.signature;
-      await click(tab, `document.querySelector(${JSON.stringify(NEXT)})`);
+      if (data.scroll) await evaluate(tab, scrollDown);
+      else await click(tab, `document.querySelector(${JSON.stringify(NEXT)})`);
       await sleep(1000);
     }
     throw new Error('抖音作品超过 500 页，未保存不完整采集');

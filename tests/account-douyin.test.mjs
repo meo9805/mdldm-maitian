@@ -23,12 +23,15 @@ async function fixture(t, pages) {
     return vm.createContext({ Date, document: {
       body: { innerText: page.text || '' },
       querySelectorAll: selector => selector.includes('video-card-info') ? cards : [],
-      querySelector: () => next,
+      querySelector: selector => selector.includes('list-scroll') ? (page.scroll ? {} : null) : next,
     } });
   };
   const original = globalThis.__douyinTest;
   globalThis.__douyinTest = {
-    evaluate: code => vm.runInContext(code, context()),
+    evaluate: code => {
+      if (code.includes('scrollTop')) { if (!pages[current].stuck) current++; return true; }
+      return vm.runInContext(code, context());
+    },
     click: code => { assert.match(code, /next|下一页/i); if (!pages[current].stuck) current++; },
   };
   t.after(() => { globalThis.__douyinTest = original; });
@@ -82,4 +85,25 @@ test('Douyin accepts a single page only with an explicit matching total', async 
 test('Douyin rejects blank or boolean metric values instead of inventing counts', async t => {
   const api = await fixture(t, [{ videos: [{ ...video('101', 5), statistics: { play_count: '' } }], next: false }]);
   await assert.rejects(api.collectDouyinVideos(), /统计数据格式/);
+});
+
+test('Douyin scroll-loaded list: keeps scrolling until 没有更多作品', async t => {
+  const api = await fixture(t, [
+    { videos: [video('101', 1)], scroll: true, text: '加载中…' },
+    { videos: [video('101', 1), video('102', 2)], scroll: true, text: '没有更多作品' },
+  ]);
+  assert.deepEqual((await api.collectDouyinVideos()).map(v => v.id), ['101', '102']);
+});
+
+test('Douyin scroll-loaded list: last scroll may only reveal the end marker', async t => {
+  const api = await fixture(t, [
+    { videos: [video('101', 1)], scroll: true, text: '加载中…' },
+    { videos: [video('101', 1)], scroll: true, text: '没有更多作品' },
+  ]);
+  assert.deepEqual((await api.collectDouyinVideos()).map(v => v.id), ['101']);
+});
+
+test('Douyin scroll-loaded list that never reaches the end is not saved as complete', async t => {
+  const api = await fixture(t, [{ videos: [video('101', 1)], scroll: true, text: '加载中…', stuck: true }]);
+  await assert.rejects(api.collectDouyinVideos(), /翻页|分页/);
 });
