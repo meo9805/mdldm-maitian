@@ -280,3 +280,32 @@ summary .lg{--s:24px}summary b{width:70px;font-weight:600;flex:none}summary span
 .plats{flex-wrap:wrap;row-gap:6px}
 .plats .pl{flex:0 0 auto}
 .pl span{overflow:visible;text-overflow:clip}
+/* 评论收件箱（/p#/comments）：组件用 kit.css 的 ui-*，这里只管版面 */
+.cm-panel{gap:12px}
+.cm-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px}
+.cm-bar .cm-n{margin-left:6px;color:var(--t3);font-weight:400;font-variant-numeric:tabular-nums}
+.cm-work{width:240px}
+.cm-act{margin-left:auto}
+.cm-sync{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px;color:var(--t3)}
+.cm-sync .bad{color:#b45309}
+.cm-table{width:100%;border-collapse:collapse}
+.cm-table th{text-align:left;font-size:12px;font-weight:500;color:var(--t2);padding:8px 10px;border-bottom:1px solid var(--line)}
+.cm-table td{padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:top;font-size:13px}
+.cm-table .n{text-align:right}
+.cm-t{white-space:nowrap;color:var(--t2)}
+.cm-p{white-space:nowrap}
+.cm-w{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cm-w a{color:var(--t1)}
+.cm-table td.cm-c{min-width:320px;max-width:560px;white-space:normal}
+.cm-ctx{font-size:12px;color:var(--t3);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:520px}
+.cm-body{line-height:1.55;word-break:break-word}.cm-body b{font-weight:600;margin-right:8px}
+.cm-mine{margin-top:6px;font-size:12px;color:var(--t2);padding-left:10px;border-left:2px solid var(--line2)}
+.cm-draft{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.cm-ta{box-sizing:border-box;width:100%;resize:vertical;min-height:52px;padding:8px 10px;border:1px solid var(--ui-line);border-radius:8px;background:#fafafa;font:inherit;font-size:13px;line-height:1.5;color:var(--t1)}
+.cm-ta:focus{outline:2px solid var(--ui-ring);outline-offset:-1px;border-color:var(--ui-brand);background:#fff}
+.cm-da{display:flex;align-items:center;gap:8px}
+.ui-btn.cm-sm{height:28px;padding:0 10px;font-size:12px}
+.cm-err{font-size:12px;color:#b45309}
+.cm-op{white-space:nowrap;text-align:right}
+.ui-btn.cm-go{height:30px;font-size:12px}
+.cm-empty{padding:48px 0;text-align:center;color:var(--t3)}

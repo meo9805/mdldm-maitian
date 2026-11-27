@@ -18,6 +18,7 @@ const short = (n) => n.split(/[｜|]/)[0].trim();
 const nickOf = (name, pj) => (pj && pj.nick) || (short(name).split(/[，,？?！!：:。]/)[0].trim() || short(name)).slice(0, 16);
 const latest = db.prepare('SELECT * FROM metrics WHERE episode_id=? AND platform=? ORDER BY day DESC LIMIT 1');
 const actions = [];   // 最近的操作（内存里）
+const drafting = new Set();   // 正在起草的评论
 // 平台管理：登录状态、按平台打开登录页、停用/启用（停用写 config.disabled）
 const PLATFORMS = ['bilibili', 'douyin', 'xhs', 'channels', 'youtube', 'x', 'instagram', 'threads', ...(config.batches?.flat().includes('wechat') ? ['wechat'] : [])];   // 知识站不是平台账号，不在这里
 const CFG = process.env.MAITIAN_CONFIG || path.join(ROOT, 'config.json');
@@ -238,6 +239,33 @@ async function handle(req, res) {
     if (!u.searchParams.get('full') && !/\.svg$/.test(f)) { const t = thumb(f, Math.min(1600, +u.searchParams.get('w') || 720)); if (t) return send(res, 200, fs.readFileSync(t), 'image/jpeg', { 'cache-control': 'max-age=3600' }); }
     return send(res, 200, fs.readFileSync(f), /\.png$/.test(f) ? 'image/png' : /\.svg$/.test(f) ? 'image/svg+xml' : 'image/jpeg', { 'cache-control': 'max-age=300' });
   }
+  // 评论收件箱：只读看评论、起草和改草稿；不往平台发任何东西（发回复由人在平台上自己点）
+  if (u.pathname.startsWith('/api/comments')) {
+    const C = await import('./comments.mjs'); C.initComments(db);
+    if (u.pathname === '/api/comments' && req.method === 'GET') return send(res, 200, { ...C.commentsView(db), drafting: [...drafting] });
+    if (req.method !== 'POST') return send(res, 405, { error: '不支持的请求方法' });
+    const origin = req.headers.origin, protocol = req.headers['x-forwarded-proto'] || (req.socket.encrypted || /https/.test(req.headers['cf-visitor'] || '') ? 'https' : 'http');
+    if (req.headers['sec-fetch-site'] === 'cross-site' || (origin && origin !== `${protocol}://${req.headers.host}`)) return send(res, 403, { error: '不接受其他网站发起的操作' });
+    const a = await readJson(req).catch(() => ({}));
+    const m = String(a.id || '').match(/^(bilibili|douyin|xhs|channels):(.+)$/);
+    const row = m && db.prepare('SELECT platform, id, mine FROM comments WHERE platform=? AND id=?').get(m[1], m[2]);
+    if (!row || row.mine) return send(res, 404, { error: '没有这条评论' });
+    if (u.pathname === '/api/comments/save') {
+      const text = String(a.draft ?? '').trim().slice(0, 300);
+      C.saveDraft(db, row.platform, row.id, text);
+      return send(res, 200, { ok: true, draft: text, problems: C.draftProblems(text, row.platform).filter(x => x !== '空') });
+    }
+    if (u.pathname === '/api/comments/draft') {
+      if (drafting.has(a.id)) return send(res, 409, { error: '正在起草这一条' });
+      drafting.add(a.id);
+      try {
+        const { draftComments } = await import('./comments-draft.mjs');
+        const [r] = await draftComments({ ids: [a.id], limit: 1 });
+        return r ? send(res, r.error ? 502 : 200, r.error ? { error: r.error } : { ok: true, draft: r.draft }) : send(res, 409, { error: '这条已经回复过了' });
+      } finally { drafting.delete(a.id); }
+    }
+    return send(res, 404, { error: 'not found' });
+  }
   // Account traffic stays separate from publishing and integration actions.
   if (u.pathname === '/api/account-traffic') {
     const { accountTargets } = await import('./account-targets.mjs');
@@ -325,7 +353,7 @@ async function handle(req, res) {
       let a; try { a = JSON.parse(body); } catch { return send(res, 400, { error: '请求格式不对' }); }
       const map = { sync: ['sync', a.id], metrics: a.id ? ['metrics', a.id] : ['metrics'],
         doctor: ['doctor', ...(a.platform && PLATFORMS.includes(a.platform) ? ['--only', a.platform, '--quiet'] : ['--notify'])],
-        board: ['board'], followers: ['followers'],
+        board: ['board'], followers: ['followers'], comments: ['comments', '--draft', ...(a.platform && PLATFORMS.includes(a.platform) ? ['--only', a.platform] : [])],
         login: ['login', ...(a.platform && PLATFORMS.includes(a.platform) ? ['--only', a.platform] : [])],
         mark: ['mark', a.id, a.platform, a.state, a.note || '在麦田里标记', ...(a.url ? ['--url', a.url] : [])] };
       const argv = map[a.type];
@@ -333,7 +361,7 @@ async function handle(req, res) {
       if (a.type === 'mark' && (a.state !== 'published' || !getEpisode(a.id) || !NAMES[a.platform])) return send(res, 400, { error: '状态不对' });
       // 登录不受「同一时间只跑一个」限制：掉线时正体检着也要能马上打开登录页
       if (actions.some(x => !x.done && x.type !== 'mark') && !['mark', 'login'].includes(a.type)) return send(res, 409, { error: '上一个操作还在跑，等它结束' });
-      const rec = { type: a.type, platform: a.platform && PLATFORMS.includes(a.platform) ? a.platform : '', label: { sync: '取链接', metrics: '采流量', doctor: '体检', board: `同步${SITE ? SITE.name : '知识站'}数据`, followers: '采粉丝', mark: '标记状态', login: '打开登录页', retry: '重跑平台' }[a.type] + (a.platform ? ` · ${NAMES[a.platform] || a.platform}` : ''), startedAt: new Date().toISOString(), done: false, ok: null, tail: '' };
+      const rec = { type: a.type, platform: a.platform && PLATFORMS.includes(a.platform) ? a.platform : '', label: { sync: '取链接', metrics: '采流量', doctor: '体检', board: `同步${SITE ? SITE.name : '知识站'}数据`, followers: '采粉丝', comments: '采评论', mark: '标记状态', login: '打开登录页', retry: '重跑平台' }[a.type] + (a.platform ? ` · ${NAMES[a.platform] || a.platform}` : ''), startedAt: new Date().toISOString(), done: false, ok: null, tail: '' };
       actions.push(rec);
       const ch = spawn(process.execPath, [path.join(DIR, 'hub.mjs'), ...argv], { cwd: ROOT, env: { ...process.env, HUB_NO_WEB: '1' } });
       const on = (d) => { rec.tail = (rec.tail + d).slice(-600); }; ch.stdout.on('data', on); ch.stderr.on('data', on);

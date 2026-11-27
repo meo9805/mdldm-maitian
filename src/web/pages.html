@@ -11,12 +11,14 @@
 <link rel="icon" href="/static/icon-180.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/static/mt.css">
+<link rel="stylesheet" href="/static/kit.css">
 
 </head>
 <body>
 <div class="bgfx"><i></i><i></i><i></i></div>
 <div class="page" id="app"><div class="empty" style="height:60vh">加载中…</div></div>
 <script src="/static/mt.js"></script>
+<script src="/static/kit.js"></script>
 <script>
 let S = null, settingsDirty = false;
 let O = null, I = null, F = {}, timer = null, pick = null;
@@ -398,10 +400,71 @@ function vSystem() {
   </div>`;
 }
 
+// ---------- 评论收件箱：只读看评论、起草草稿；回复由你点「去回复」到平台上自己发 ----------
+let CM = null, cmPlat = 'all', cmState = 'open', cmWork = '', cmSig = '';
+const CM_PL = ['bilibili', 'douyin', 'xhs', 'channels'];
+const cmKey = (c) => `${c.platform}:${c.id}`;
+const cmWhen = (iso) => { if (!iso) return '–'; const d = new Date(iso); return d.getFullYear() === new Date().getFullYear() ? when(iso) : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
+const cmWorkName = (c) => c.episodeName ? c.episodeName.split(/[｜|]/)[0].trim() : (c.workTitle || c.workId);
+function cmRows() {
+  const all = CM.comments;
+  return all.filter(c => !c.mine && (cmPlat === 'all' || c.platform === cmPlat) && (cmState === 'all' || !c.replied) && (!cmWork || `${c.platform}:${c.workId}` === cmWork));
+}
+function cmCount(p) { return CM.comments.filter(c => !c.mine && (p === 'all' || c.platform === p) && (cmState === 'all' || !c.replied)).length; }
+function cmWorkOptions() {
+  const ws = CM.works.filter(w => cmPlat === 'all' || w.platform === cmPlat);
+  if (cmWork && !ws.some(w => `${w.platform}:${w.id}` === cmWork)) cmWork = '';
+  return `<option value="all">全部作品</option>${ws.map(w => `<option value="${esc(w.platform + ':' + w.id)}"${cmWork === w.platform + ':' + w.id ? ' selected' : ''}>${esc((cmPlat === 'all' ? PN[w.platform] + ' · ' : '') + (w.episodeName ? w.episodeName.split(/[｜|]/)[0].trim() : w.title).slice(0, 26))}</option>`).join('')}`;
+}
+// 有草稿才出文本框（可以改，离开文本框自动存）；没有就只给一个「起草回复」
+const cmDraftInner = (c) => (c.draft ? `<textarea class="cm-ta" rows="2" maxlength="300" aria-label="回复草稿">${esc(c.draft)}</textarea>` : '')
+  + `<div class="cm-da">${c.draft ? '<button type="button" class="ui-btn cm-sm" data-cm-copy>复制</button>' : ''}<button type="button" class="ui-btn text cm-sm" data-cm-draft>${c.draft ? '重新起草' : '起草回复'}</button>${c.draftError ? `<span class="cm-err" role="status">${esc(c.draftError)}</span>` : ''}</div>`;
+function cmRow(c) {
+  const byId = new Map(CM.comments.filter(x => x.platform === c.platform).map(x => [x.id, x]));
+  const parent = c.parentId && c.parentId !== c.id ? byId.get(c.parentId) : null;
+  const ctx = parent ? `${parent.mine ? '我' : esc(parent.author)}：${esc(parent.content)}` : c.context ? esc(c.context) : '';
+  const mineReplies = CM.comments.filter(x => x.mine && x.platform === c.platform && x.parentId === c.id);
+  const go = /^https:\/\//.test(c.replyUrl || '') ? `<a class="ui-btn cm-go" href="${esc(c.replyUrl)}" target="_blank" rel="noopener">去${esc(PN[c.platform])}回复</a>` : '';
+  const work = /^https:\/\//.test(c.workUrl || '') ? `<a href="${esc(c.workUrl)}" target="_blank" rel="noopener" title="${esc(c.workTitle || '')}">${esc(cmWorkName(c))}</a>` : `<span title="${esc(c.workTitle || '')}">${esc(cmWorkName(c))}</span>`;
+  const draft = c.replied ? '' : `<div class="cm-draft" data-cm-id="${esc(cmKey(c))}">${cmDraftInner(c)}</div>`;
+  return `<tr><td class="cm-t">${cmWhen(c.createdAt)}</td><td class="cm-p">${logo(c.platform)}${esc(PN[c.platform])}</td><td class="cm-w">${work}</td>
+    <td class="cm-c">${ctx ? `<div class="cm-ctx">回复 ${ctx}</div>` : ''}<div class="cm-body"><b>${esc(c.author || '匿名')}</b>${esc(c.content)}</div>${mineReplies.map(m => `<div class="cm-mine">我回复：${esc(m.content)}</div>`).join('')}${draft}</td>
+    <td class="n">${c.likes ? fmt(c.likes) : '–'}</td><td>${c.replied ? '<span class="ui-tag ok">已回复</span>' : '<span class="ui-tag warn">未回复</span>'}</td><td class="cm-op">${go}</td></tr>`;
+}
+function paintComments() {
+  const box = $('#cm-table'); if (!box || !CM) return;
+  const rows = cmRows();
+  box.innerHTML = rows.length ? `<table data-paged="条" class="cm-table"><thead><tr><th>时间</th><th>平台</th><th>作品</th><th>评论</th><th class="n">赞</th><th>状态</th><th></th></tr></thead><tbody>${rows.map(cmRow).join('')}</tbody></table>`
+    : `<div class="ui-empty cm-empty">${CM.comments.length ? (cmState === 'open' ? '没有未回复的评论' : '没有符合条件的评论') : '还没有采到评论，点「现在采一次」'}</div>`;
+  for (const b of document.querySelectorAll('[data-cm-plat]')) b.querySelector('.cm-n').textContent = cmCount(b.dataset.cmPlat);
+  const sel = $('#cm-work'); if (sel) { const html = cmWorkOptions(); if (sel.innerHTML !== html) sel.innerHTML = html; sel.value = cmWork || 'all'; }
+}
+function cmSyncNote() {
+  return CM_PL.map(p => { const s = CM.sync.find(x => x.platform === p); return `<span class="cm-s${s?.error ? ' bad' : ''}">${esc(PN[p])} ${s ? (s.error ? '采集失败：' + esc(s.error.slice(0, 60)) : `${fmt(s.comments)} 条 · ${when(s.syncedAt)}`) : '未采集'}</span>`; }).join('');
+}
+async function vComments() {
+  CM = await api('/api/comments'); cmSig = JSON.stringify(CM);
+  after = () => { paintComments(); after = () => {}; };
+  return `${sec('评论', '只读采集，回复请到平台上自己发')}<div class="panel cm-panel">
+    <div class="cm-bar"><div class="ui-seg" role="group" aria-label="平台">${['all', ...CM_PL].map(p => `<button type="button" aria-pressed="${p === cmPlat}" data-cm-plat="${p}">${p === 'all' ? '全部' : esc(PN[p])}<span class="cm-n"></span></button>`).join('')}</div>
+      <div class="ui-seg" role="group" aria-label="回复状态"><button type="button" aria-pressed="${cmState === 'open'}" data-cm-state="open">未回复</button><button type="button" aria-pressed="${cmState === 'all'}" data-cm-state="all">全部</button></div>
+      <div class="cm-work"><select id="cm-work" aria-label="作品">${cmWorkOptions()}</select></div>
+      <span class="cm-act">${abtn({ type: 'comments' }, '现在采一次')}</span></div>
+    <div class="cm-sync">${cmSyncNote()}</div>
+    <div id="cm-table"></div></div>`;
+}
+// 守护进程每分钟刷新：评论页只在数据变了、而且你没在改草稿时重画列表
+async function refreshComments() {
+  const d = await api('/api/comments').catch(() => null); if (!d) return;
+  const sig = JSON.stringify(d); if (sig === cmSig) return;
+  if (document.activeElement?.closest?.('#cm-table')) return;
+  CM = d; cmSig = sig; paintComments(); const n = $('.cm-sync'); if (n) n.innerHTML = cmSyncNote();
+}
 async function render(forceSettingsRender = false) {
   captureSiteDraft(); captureFsDraft();
   const h = location.hash || '#/traffic', key = h.startsWith('#/ep/') ? 'archive' : h.slice(2).split('/')[0], app = $('#app'); after = () => {};
   if (!O || (settingsDirty && key === 'system' && $('#settings-form') && !forceSettingsRender)) return;
+  if (key === 'comments' && $('#cm-table')) { await refreshComments(); return; }
   let body;
   try {
     if (key === 'system') {
@@ -410,7 +473,7 @@ async function render(forceSettingsRender = false) {
         if (!settingsDirty) S = Array.isArray(settings?.bilibiliAccounts) ? settings : null;
       }
     }
-    body = h.startsWith('#/ep/') ? await vEpisode(decodeURIComponent(h.slice(5))) : ({ traffic: vTraffic, calendar: vCalendar, convert: vConvert, archive: vArchive, system: vSystem }[key] || vTraffic)();
+    body = h.startsWith('#/ep/') ? await vEpisode(decodeURIComponent(h.slice(5))) : await ({ traffic: vTraffic, calendar: vCalendar, convert: vConvert, archive: vArchive, system: vSystem, comments: vComments }[key] || vTraffic)();
   } catch (e) { body = `<div class="empty" style="height:40vh">出错了：${esc(e.message)}</div>`; }
   if (h !== (location.hash || '#/traffic')) return;
   if (settingsDirty && key === 'system' && $('#settings-form') && !forceSettingsRender) return;
@@ -503,7 +566,7 @@ document.addEventListener('click', async (e) => {
   }
   const b = e.target.closest('[data-act]'); if (!b) return; const a = JSON.parse(b.dataset.act);
   if ((a.accountId || a.type === 'toggle-platform') && settingsDirty) { toast('先保存账号设置'); return; }
-  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  if (b.dataset.confirm && !(await uiConfirm(b.dataset.confirm))) return;
   b.disabled = true;
   try {
     if (a.type === 'toggle-platform') {
@@ -540,6 +603,34 @@ document.addEventListener('change', async (e) => {
     toast(enabled ? '已启用' : '已停用');
   } catch (err) { toast(err.message); e.target.checked = I.site.enabled; }
   finally { e.target.disabled = false; }
+});
+// 评论页的点击、输入（排在原有监听之后）
+document.addEventListener('click', async (e) => {
+  const pb = e.target.closest('[data-cm-plat]'); if (pb) { cmPlat = pb.dataset.cmPlat; for (const b of document.querySelectorAll('[data-cm-plat]')) b.setAttribute('aria-pressed', String(b === pb)); paintComments(); return; }
+  const sb = e.target.closest('[data-cm-state]'); if (sb) { cmState = sb.dataset.cmState; for (const b of document.querySelectorAll('[data-cm-state]')) b.setAttribute('aria-pressed', String(b === sb)); paintComments(); return; }
+  const box = e.target.closest('.cm-draft'); if (!box) return;
+  const id = box.dataset.cmId, ta = box.querySelector('textarea'), c = CM.comments.find(x => cmKey(x) === id);
+  if (e.target.closest('[data-cm-copy]')) {
+    try { await navigator.clipboard.writeText(ta.value); toast('已复制，去平台粘贴发送'); }
+    catch { ta.select(); document.execCommand('copy'); toast('已复制'); }
+    return;
+  }
+  const db = e.target.closest('[data-cm-draft]');
+  if (db) {
+    try {
+      const r = await uiBusy(db, postJson('/api/comments/draft', { id }));
+      if (c) { c.draft = r.draft; c.draftError = null; box.innerHTML = cmDraftInner(c); cmSig = ''; }
+      box.querySelector('textarea')?.focus();
+    } catch (err) { toast('起草失败：' + err.message); }
+  }
+});
+document.addEventListener('input', (e) => { const ta = e.target.closest?.('.cm-ta'); if (ta) { const b = ta.closest('.cm-draft').querySelector('[data-cm-copy]'); if (b) b.disabled = !ta.value.trim(); } });
+document.addEventListener('change', async (e) => {
+  if (e.target.id === 'cm-work') { cmWork = e.target.value === 'all' ? '' : e.target.value; paintComments(); return; }
+  const ta = e.target.closest?.('.cm-ta'); if (!ta) return;
+  const id = ta.closest('.cm-draft').dataset.cmId, c = CM.comments.find(x => cmKey(x) === id);
+  try { const r = await postJson('/api/comments/save', { id, draft: ta.value }); if (c) c.draft = r.draft; if (r.problems?.length) toast('草稿里' + r.problems.join('、') + '，发之前改一下'); }
+  catch (err) { toast('草稿没存上：' + err.message); }
 });
 addEventListener('hashchange', () => { if (!location.hash || location.hash === '#/traffic') load(); else render(); scrollTo(0, 0); });
 addEventListener('resize', () => after());

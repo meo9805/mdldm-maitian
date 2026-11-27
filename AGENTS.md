@@ -33,6 +33,8 @@ node src/hub.mjs adopt <工程目录>               # 登记已发过的期，�
 node src/hub.mjs metrics [id]
 node src/hub.mjs metrics-accounts [--skip a,b]
 node src/hub.mjs followers
+node src/hub.mjs comments [--only a,b] [--force] [--draft]   # 只读采四家评论；--draft 顺手起草回复
+node src/hub.mjs comments-draft [--limit n]
 node src/hub.mjs review <id> [天数] [--notify]
 node src/hub.mjs weekly [--notify]
 node src/hub.mjs daemon                         # 常驻；launchd 装的就是它
@@ -40,13 +42,13 @@ node src/make-publish.mjs <发布素材.md> <工程目录>
 node src/validate.mjs <工程目录>
 ```
 
-`login`、`run`、`metrics`、`followers`、`doctor`、`daemon` 会启动专用 Chrome（默认 CDP `9333`）并操作已登录的创作者后台。不要为了验证代码去跑它们，除非用户明确要求。
+`login`、`run`、`metrics`、`followers`、`comments`、`doctor`、`daemon` 会启动专用 Chrome（默认 CDP `9333`）并操作已登录的创作者后台。不要为了验证代码去跑它们，除非用户明确要求。
 
 ## 架构
 
-`src/hub.mjs` 是 CLI 和守护进程。`daemon` 每 5 分钟醒一次：扫发布计划、提醒还没点发布的平台、到点 `sync` 取链接、头三天按 `sampleHours`（默认 6 小时）加密采样、每天 10 点后采近 30 天流量并出第 1/3/7 天复盘、`keepAlive` 平台保活、小鹅通销售同步。网页由守护进程拉起（`HUB_NO_WEB=1` 可关），默认 `http://localhost:8787/?key=<web.key>`。
+`src/hub.mjs` 是 CLI 和守护进程。`daemon` 每 5 分钟醒一次：扫发布计划、提醒还没点发布的平台、到点 `sync` 取链接、头三天按 `sampleHours`（默认 6 小时）加密采样、每天 10 点后采近 30 天流量并出第 1/3/7 天复盘、采完流量后采一次评论（新一期头三天按 `sampleHours` 加采）、`keepAlive` 平台保活、小鹅通销售同步。网页由守护进程拉起（`HUB_NO_WEB=1` 可关），默认 `http://localhost:8787/?key=<web.key>`。
 
-状态在 SQLite（`node:sqlite`），默认 `data/hub.db`，可用 `MAITIAN_DB` 换路径。表在 `src/db.mjs`：`episodes` / `tasks`（平台状态机）/ `metrics` + `samples` / `snapshots`（发布时的 `publish.json`）/ `logs` / `meta`，以及站点转化、小鹅通订单、账号作品流量。已到位状态 `LOCKED`（`filled`、`awaiting_user`、`scheduled`、`published`）不允许再跑，这是防重。`config.disabled` 里的平台不登录、不体检、不发布、不采粉丝；`src/web.mjs` 改的是同一个 `config` 对象，守护进程不用重启。
+状态在 SQLite（`node:sqlite`），默认 `data/hub.db`，可用 `MAITIAN_DB` 换路径。表在 `src/db.mjs`：`episodes` / `tasks`（平台状态机）/ `metrics` + `samples` / `snapshots`（发布时的 `publish.json`）/ `logs` / `meta`，以及站点转化、小鹅通订单、账号作品流量。评论收件箱的表在 `src/comments.mjs`（`comments` / `comment_works` / `comment_sync`），采集在 `src/comments-collect.mjs`（评论数没变的作品不重开），起草在 `src/comments-draft.mjs`（默认调本机 `claude -p`，不读用户设置和钩子；`config.comments.draftCommand` 可换）。评论只读，不发回复、不私信、不点赞；`config.comments = false` 整块关掉，`config.comments.autoDraft = false` 只采不起草。已到位状态 `LOCKED`（`filled`、`awaiting_user`、`scheduled`、`published`）不允许再跑，这是防重。`config.disabled` 里的平台不登录、不体检、不发布、不采粉丝；`src/web.mjs` 改的是同一个 `config` 对象，守护进程不用重启。
 
 配置从 `config.json` 读，路径可被 `MAITIAN_CONFIG` 覆盖。`src/feishu.mjs` 在 import 时就读配置，文件不存在会 `process.exit(1)`。因此测试必须在 import 任何 `src/*.mjs` **之前**把 `MAITIAN_CONFIG`（以及会写库的用例的 `MAITIAN_DB`）指到临时文件。`config.json`、`config.json.bak`（`config-admin.mjs` 保存前的备份）、`data/`、`chrome-profile/` 都在 `.gitignore` 里，不要提交。
 

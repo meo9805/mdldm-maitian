@@ -10,6 +10,7 @@
 //   hub adopt <工程目录>                         登记一期已发过的（不上传）
 //   hub metrics [id]                            采集流量并发日报
 //   hub metrics-login <bilibili[@账号]>         打开指定 B站账号的流量浏览器
+//   hub comments [--only a,b] [--force] [--draft]   只读采评论（B站/抖音/小红书/视频号），--draft 顺手起草回复
 //   hub daemon                                  常驻：到点自动取链接、提醒还没点发布的平台
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto'; import { execFileSync, spawn } from 'node:child_process';
 import { db, NAMES, LOCKED, STATE_CN, stateLabel, upsertEpisode, getTask, getTasks, setTask, log, episodes, getEpisode, recentLogs, getMeta, setMeta, saveMetric, prevMetric, saveSnapshot } from './db.mjs';
@@ -351,6 +352,16 @@ async function metricsReport(list, { accounts = true } = {}) {
   else console.log('没有已发布的平台可采集');
 }
 
+// 评论收件箱：只读采四家评论（评论数没变的作品不重开），再给新的未回复评论起草（只存草稿，不发）。config.comments = false 整块关掉
+async function commentsReport({ only = null, force = false, draft = config.comments?.autoDraft !== false } = {}) {
+  if (config.comments === false) return;
+  const { collectComments } = await import('./comments-collect.mjs');
+  for (const r of await collectComments({ only, force })) console.log(`评论 ${NAMES[r.platform]}：${r.error ? '采集失败：' + r.error : `${r.works} 个作品，重看 ${r.opened} 个，存 ${r.saved} 条${r.missing.length ? `；没打开：${r.missing.join('、')}` : ''}`}`);
+  if (!draft) return;
+  const { draftComments } = await import('./comments-draft.mjs');
+  const d = await draftComments({ limit: 20 }).catch((e) => [{ error: e.message }]);
+  if (d.length) console.log(`起草回复 ${d.filter(x => x.draft).length} 条${d.some(x => x.error) ? `，失败 ${d.filter(x => x.error).length} 条：${d.find(x => x.error).error}` : ''}`);
+}
 async function doctor() {
   const p = pluginInfo();
   if (!p.dir) throw new Error(`还没装麦田发布助手：运行 node src/hub.mjs login，在专用 Chrome 里从应用商店添加（${STORE_URL}）`);
@@ -514,6 +525,12 @@ async function daemon() {
         try { const R = await import('./review.mjs'); for (const t of R.due((k) => { if (getMeta(k)) return false; setMeta(k, Date.now()); return true; })) await notify(t); }
         catch (e) { console.error('复盘出错：' + e.message); }
       }
+      // 评论：每天一次（采完流量后）；新一期头三天按采样间隔加采
+      if (config.comments !== false) {
+        const hot = episodes().some(ep => { const pub = Date.parse(ep.schedule || ep.created_at); return Date.now() > pub + 30 * MIN && Date.now() < pub + 72 * 3600e3 && getTasks(ep.id).some(t => t.state === 'published'); });
+        if (getMeta('commentsDay') !== new Date().toLocaleDateString('zh-CN') && new Date().getHours() >= 10) { setMeta('commentsDay', new Date().toLocaleDateString('zh-CN')); setMeta('comments', Date.now()); await commentsReport().catch((e) => console.error('评论采集出错：' + e.message)); }
+        else if (hot && every('comments', (config.sampleHours || 6) * 60 * MIN)) await commentsReport().catch((e) => console.error('评论采集出错：' + e.message));
+      }
       // 发布前一晚 20 点后：第二天要发、还没开跑的期，先查一遍登录，掉线的今晚就扫码
       for (const ep of episodes()) {
         const sched = ep.schedule ? Date.parse(ep.schedule) : 0;
@@ -575,6 +592,8 @@ try {
     console.log(`${target.name}：请在专用 Chrome 登录，随后运行 hub metrics`);
   }
   else if (cmd === 'followers') { await drv.ensure(); console.log(JSON.stringify(await collectFollowers(opt('--only') ? opt('--only').split(',') : null, opt('--skip') ? opt('--skip').split(',') : []), null, 1)); }
+  else if (cmd === 'comments') await commentsReport({ only: opt('--only') ? opt('--only').split(',') : null, force: args.includes('--force'), draft: args.includes('--draft') });
+  else if (cmd === 'comments-draft') { const { draftComments } = await import('./comments-draft.mjs'); for (const r of await draftComments({ ids: opt('--id') ? [opt('--id')] : null, limit: +(opt('--limit') || 20) })) console.log(r.error ? `${r.id} 起草失败：${r.error}` : `${r.id}：${r.draft}`); }
   else if (cmd === 'daemon') await daemon();
   else if (cmd === 'web') { const { startWeb } = await import('./web.mjs'); startWeb(); await new Promise(() => {}); }
   else if (cmd === 'status') {
@@ -583,6 +602,6 @@ try {
     for (const e of list) { console.log(`\n【${e.id}】${e.name}  定时 ${e.schedule || '立即'}\n${table(e.id)}`); if (args.includes('--logs')) console.log(recentLogs(e.id).map(l => `  ${l.ts.slice(11, 19)} ${l.platform} ${l.action} ${l.result}`).join('\n')); }
   } else if (cmd === 'mark') { setTask(args[1], args[2], args[3], (args[4] && !args[4].startsWith('--') ? args[4] : '人工标记'), { url: opt('--url') || undefined }); log(args[1], args[2], 'mark', args[3]); console.log(table(args[1])); }
   else if (cmd === 'notify-test') await notify('发布中控已接通 ✅');
-  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x> | daemon');
+  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | comments [--only a,b] [--force] [--draft] | comments-draft [--limit n] | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x> | daemon');
 } catch (e) { console.error('出错：' + e.message); if (!e.quiet) await notify(`❌ 发布中控出错：${e.message.slice(0, 300)}${helpTip()}`); code = 1; }
 await drv.close(); db.close(); process.exit(code);
