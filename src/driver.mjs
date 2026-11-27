@@ -75,6 +75,11 @@ export async function links(project, ids) {
 // 登录不需要插件代码：只开专用 Chrome 和页面（第一次还没装插件时也能用）
 export async function openForLogin(urls) { const shim = await import('./chrome-shim.mjs'); await shim.launchChrome({ foreground: true }); for (const u of urls) await shim.chrome.tabs.create({ url: u, active: true }); }
 export async function close() { if (lib) lib.shim.closeConnection(); }
+// 直接发一条 CDP 命令（给页面预先注入脚本这类）
+export async function send(tabId, method, params = {}) {
+  if (mode === 'plugin') return bridge.call({ op: 'cdp', tabId, method, params });
+  return (await load()).cdp.send(tabId, method, params);
+}
 // 页面截图（存档用），返回 JPEG Buffer
 export async function screenshot(tabId) {
   const params = { format: 'jpeg', quality: 70 };

@@ -362,6 +362,13 @@ async function commentsReport({ only = null, force = false, draft = config.comme
   const d = await draftComments({ limit: 20 }).catch((e) => [{ error: e.message }]);
   if (d.length) console.log(`起草回复 ${d.filter(x => x.draft).length} 条${d.some(x => x.error) ? `，失败 ${d.filter(x => x.error).length} 条：${d.find(x => x.error).error}` : ''}`);
 }
+// 小红书小工具数据（config.xhsMinitool）：每天一次，写成 JSON 给别的程序读；只读
+async function minitoolReport() {
+  const { collectMinitools, targets } = await import('./xhs-minitool.mjs');
+  if (!targets(config).length) return;
+  await drv.ensure();
+  for (const r of await collectMinitools(config)) console.log(`小工具 ${r.name}：${r.error ? '采集失败：' + r.error : `已写 ${r.out}（${r.days} 天明细）`}`);
+}
 async function doctor() {
   const p = pluginInfo();
   if (!p.dir) throw new Error(`还没装麦田发布助手：运行 node src/hub.mjs login，在专用 Chrome 里从应用商店添加（${STORE_URL}）`);
@@ -531,6 +538,10 @@ async function daemon() {
         if (getMeta('commentsDay') !== new Date().toLocaleDateString('zh-CN') && new Date().getHours() >= 10) { setMeta('commentsDay', new Date().toLocaleDateString('zh-CN')); setMeta('comments', Date.now()); await commentsReport().catch((e) => console.error('评论采集出错：' + e.message)); }
         else if (hot && every('comments', (config.sampleHours || 6) * 60 * MIN)) await commentsReport().catch((e) => console.error('评论采集出错：' + e.message));
       }
+      if (config.xhsMinitool && new Date().getHours() >= 10 && getMeta('minitoolDay') !== new Date().toLocaleDateString('zh-CN')) {
+        setMeta('minitoolDay', new Date().toLocaleDateString('zh-CN'));
+        await minitoolReport().catch((e) => console.error('小工具数据采集出错：' + e.message));
+      }
       // 发布前一晚 20 点后：第二天要发、还没开跑的期，先查一遍登录，掉线的今晚就扫码
       for (const ep of episodes()) {
         const sched = ep.schedule ? Date.parse(ep.schedule) : 0;
@@ -594,6 +605,7 @@ try {
   else if (cmd === 'followers') { await drv.ensure(); console.log(JSON.stringify(await collectFollowers(opt('--only') ? opt('--only').split(',') : null, opt('--skip') ? opt('--skip').split(',') : []), null, 1)); }
   else if (cmd === 'comments') await commentsReport({ only: opt('--only') ? opt('--only').split(',') : null, force: args.includes('--force'), draft: args.includes('--draft') });
   else if (cmd === 'comments-draft') { const { draftComments } = await import('./comments-draft.mjs'); for (const r of await draftComments({ ids: opt('--id') ? [opt('--id')] : null, limit: +(opt('--limit') || 20) })) console.log(r.error ? `${r.id} 起草失败：${r.error}` : `${r.id}：${r.draft}`); }
+  else if (cmd === 'xhs-minitool') await minitoolReport();
   else if (cmd === 'daemon') await daemon();
   else if (cmd === 'web') { const { startWeb } = await import('./web.mjs'); startWeb(); await new Promise(() => {}); }
   else if (cmd === 'status') {
@@ -602,6 +614,6 @@ try {
     for (const e of list) { console.log(`\n【${e.id}】${e.name}  定时 ${e.schedule || '立即'}\n${table(e.id)}`); if (args.includes('--logs')) console.log(recentLogs(e.id).map(l => `  ${l.ts.slice(11, 19)} ${l.platform} ${l.action} ${l.result}`).join('\n')); }
   } else if (cmd === 'mark') { setTask(args[1], args[2], args[3], (args[4] && !args[4].startsWith('--') ? args[4] : '人工标记'), { url: opt('--url') || undefined }); log(args[1], args[2], 'mark', args[3]); console.log(table(args[1])); }
   else if (cmd === 'notify-test') await notify('发布中控已接通 ✅');
-  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | comments [--only a,b] [--force] [--draft] | comments-draft [--limit n] | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x> | daemon');
+  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | comments [--only a,b] [--force] [--draft] | comments-draft [--limit n] | xhs-minitool | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x> | daemon');
 } catch (e) { console.error('出错：' + e.message); if (!e.quiet) await notify(`❌ 发布中控出错：${e.message.slice(0, 300)}${helpTip()}`); code = 1; }
 await drv.close(); db.close(); process.exit(code);
