@@ -72,16 +72,24 @@ const LOGIN_PAGES = { wechat: 'https://mp.weixin.qq.com/', bilibili: 'https://me
 const BATCHES = () => { const b = config.batches || []; const rest = ALL_IDS.filter(id => !b.flat().includes(id)); return rest.length ? [...b, rest] : b; };
 
 function table(eid) {
-  return getTasks(eid).map(t => `${NAMES[t.platform] || t.platform}：${stateLabel(t)}${t.detail ? `（${t.detail.slice(0, 80)}）` : ''}${t.url ? ` ${t.url}` : ''}`).join('\n');
+  return getTasks(eid).map(t => `${NAMES[t.platform] || t.platform}：${stateLabel(t)}${t.detail ? `（${t.detail.slice(0, 240)}）` : ''}${t.url ? ` ${t.url}` : ''}`).join('\n');
 }
+
+// 插件 ctx.note 里要人手动处理的提醒（默认勾选没设上、标签被拒收、合集没有等）：带进任务 detail，hub status 里能看到
+const NEED_HAND = /没设上|没选上|手动|拒收|没有自动新建|普通文字|请检查/;
+const handNotes = (logs) => [...new Set((logs || []).filter(l => l.kind === 'info' && NEED_HAND.test(l.msg)).map(l => l.msg))];
+const withNotes = (detail, logs) => [detail, ...handNotes(logs)].filter(Boolean).join('；');
 
 async function runBatch(ep, pj, batch) {
   log(ep.id, batch.join(','), 'start-batch', drv.mode);
-  const last = {};
+  const last = {}, seen = {};
   const onState = (s) => {
     const state = mapState(s.status), tail = (s.logs || []).filter(l => l.kind === 'err').slice(-1)[0];
-    const detail = state === 'running' ? strip(s.status) : (state === 'filled' ? '' : (tail ? tail.msg : s.status));
+    const detail = state === 'running' ? strip(s.status) : (state === 'filled' ? withNotes('', s.logs) : (tail ? tail.msg : s.status));
     last[s.id] = { state, tabId: s.tabId, logs: s.logs || [] };
+    // 插件每一步的记录（log / note / fail）都写进 logs 表，onState 每次给的是累计列表，只记新增的
+    for (const l of (s.logs || []).slice(seen[s.id] || 0)) log(ep.id, s.id, l.kind === 'err' ? 'error' : l.kind === 'info' ? 'note' : 'step', l.msg);
+    seen[s.id] = (s.logs || []).length;
     if (setTask(ep.id, s.id, state, detail, { tabId: s.tabId })) {
       log(ep.id, s.id, 'state', `${s.status} ${detail}`);
       if (state === 'failed' || state === 'not_logged_in') notify(`❌ ${ep.name}\n${NAMES[s.id]}：${STATE_CN[state]}，${detail}${helpTip()}`);
@@ -101,9 +109,9 @@ async function after(ep, pj, id, res) {
   try {
     if (id === 'douyin') {
       const got = await douyinTopics(res.tabId).catch(() => []);
-      if (got.length !== (p.topics || []).length) { setTask(ep.id, id, 'awaiting_user', `话题只识别了 ${got.length}/${p.topics.length} 个，发之前请补`); return; }
+      if (got.length !== (p.topics || []).length) { setTask(ep.id, id, 'awaiting_user', withNotes(`话题只识别了 ${got.length}/${p.topics.length} 个，发之前请补`, res.logs)); return; }
     }
-    if (config.manual.includes(id)) { setTask(ep.id, id, 'awaiting_user', pj.schedule ? '已设定时，核对后点「定时发布」' : '核对后点发布'); return; }
+    if (config.manual.includes(id)) { setTask(ep.id, id, 'awaiting_user', withNotes(pj.schedule ? '已设定时，核对后点「定时发布」' : '核对后点发布', res.logs)); return; }
     if (id === 'zsz') {
       const cs = await zszCourses(p.title);
       if (cs.length === 1) setTask(ep.id, id, cs[0].vis === 'published' ? 'published' : 'scheduled', cs[0].vis === 'published' ? '已上线' : '转码中，完成后自动上线', { url: SITE.courseUrl(cs[0]) });
