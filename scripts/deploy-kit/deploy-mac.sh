@@ -11,7 +11,7 @@ DEST="$BASE/mdldm-maitian"
 say() { printf '\n== %s\n' "$1"; }
 ok()  { printf '  ✅ %s\n' "$1"; }
 tip() { printf '  ·  %s\n' "$1"; }
-die() { printf '\n  ❌ %s\n\n' "$1"; read -r -p "按回车关闭窗口" _ </dev/tty 2>/dev/null || true; exit 1; }
+die() { printf '\n  ❌ %s\n\n' "$1"; read -r -p "按回车关闭窗口" _ 2>/dev/null </dev/tty || true; exit 1; }
 trap 'die "部署中途出错了（上面有具体报错）。修好后重新双击就行，已装的部分会保留。"' ERR
 
 say "麦田 · 一键部署（装到 $DEST）"
@@ -115,4 +115,4 @@ cat <<EOF
   · 平台都登录好以后，在看板「系统」页或终端跑一次体检：cd "$DEST" && node src/hub.mjs doctor
   · 国内平台（B站/抖音/小红书/视频号）麦田只帮你填好，最后的「发布」按钮要你自己点
 EOF
-read -r -p "按回车关闭窗口" _ </dev/tty 2>/dev/null || true
+read -r -p "按回车关闭窗口" _ 2>/dev/null </dev/tty || true
