@@ -12,3 +12,4 @@ demo/
 src/*.local.mjs
 
 .superpowers/
+dist/
